@@ -11,7 +11,22 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ritos">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<link rel="manifest" href="manifest.webmanifest">
+<script>
+  /* v22 — link pessoal. No iPhone, quando a página tem manifesto, o ícone da
+     tela inicial abre o start_url dele ("./") e perde o ?k= do endereço. Sem
+     manifesto, o iPhone guarda o endereço da barra — com a chave. Então, no
+     iPhone com link pessoal, o manifesto não entra (ícone e nome continuam
+     vindo do apple-touch-icon e do apple-mobile-web-app-title). No Android o
+     app instalado divide o armazenamento com o Chrome e o manifesto fica. */
+  (function () {
+    var ua = navigator.userAgent || '';
+    var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
+    var temChave = /[?&]k=[0-9a-f]{64}/.test(location.search);
+    var guardada = null;
+    try { guardada = localStorage.getItem('ritos_gp_chave'); } catch (e) {}
+    if (!(ios && (temChave || guardada))) document.write('<link rel="manifest" href="manifest.webmanifest">');
+  })();
+</script>
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icone-192.png">
@@ -94,6 +109,7 @@
   var ORIGEM_APP = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/;
   var CHAVE = 'ritos_gp_sessao';
   var CHAVE_INST = 'ritos_gp_inst_fechado';
+  var CHAVE_LINK = 'ritos_gp_chave';   // v22: o link pessoal (?k=) do aparelho
 
   function ler(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function gravar(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
@@ -101,9 +117,32 @@
   // Convite, confirmação e link de acesso chegam aqui (?convite=, ?cf=, ?t=)
   // e seguem para o app. Depois saem da barra de endereço: se a pessoa
   // instalar a partir desta tela, o ícone não pode levar o convite junto.
+  // v22: o link pessoal (?k=) é o contrário — ele FICA na barra, porque é
+  // ele que o ícone do iPhone guarda e que faz o app entrar sozinho. Sem ?k=
+  // no endereço, usa o que o aparelho já recebeu antes.
   var q = location.search || '';
-  document.getElementById('app').src = EXEC + q;
-  if (q && history.replaceState) history.replaceState(null, '', location.pathname);
+  var mk = /[?&]k=([0-9a-f]{64})/.exec(q);
+  var chave = mk ? mk[1] : ler(CHAVE_LINK);
+  if (mk) gravar(CHAVE_LINK, mk[1]);
+  var qApp = q;
+  if (chave && !mk) qApp = q + (q ? '&' : '?') + 'k=' + chave;
+  document.getElementById('app').src = EXEC + qApp;
+  var limpo = location.pathname + (chave ? '?k=' + chave : '');
+  if (history.replaceState && location.pathname + location.search !== limpo) history.replaceState(null, '', limpo);
+
+  /* O app manda o link pessoal depois de entrar (bootstrap). Guarda e põe na
+     barra; no iPhone, tira o manifesto para o ícone não perder a chave. */
+  function usarChave(k) {
+    if (!/^[0-9a-f]{64}$/.test(k)) return;
+    gravar(CHAVE_LINK, k);
+    chave = k;
+    var alvo = location.pathname + '?k=' + k;
+    if (history.replaceState && location.pathname + location.search !== alvo) history.replaceState(null, '', alvo);
+    if (ios) {
+      var ms = document.querySelectorAll('link[rel="manifest"]');
+      for (var i = 0; i < ms.length; i++) ms[i].parentNode.removeChild(ms[i]);
+    }
+  }
 
   var temSessao = !!ler(CHAVE);
 
@@ -119,6 +158,8 @@
     } else if (d.ritos === 'apagar') {
       gravar(CHAVE, null);
       temSessao = false;
+    } else if (d.ritos === 'chave' && typeof d.chave === 'string') {
+      usarChave(d.chave);
     }
   });
 
@@ -179,8 +220,10 @@
         '<li>Toque em <b>Compartilhar</b>.</li>' +
         '<li>Role a lista e toque em <b>Adicionar à Tela de Início</b>.</li>' +
         '<li>Deixe <b>Abrir como App Web</b> ligado e toque em <b>Adicionar</b>.</li>';
-      n.innerHTML = 'Na primeira vez que abrir pelo ícone, digite seu e-mail e o <b>código de 6 números</b> ' +
-        'que chegar. Depois disso o app fica conectado.';
+      n.innerHTML = chave
+        ? 'O ícone já leva o <b>seu acesso pessoal</b>: é só abrir, sem e-mail e sem código.'
+        : 'Na primeira vez que abrir pelo ícone, digite seu e-mail e o <b>código de 6 números</b> ' +
+          'que chegar. Depois disso o app fica conectado.';
     } else if (samsung) {
       l.innerHTML =
         '<li>Toque em <span class="k">≡</span> na barra de baixo.</li>' +
